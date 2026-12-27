@@ -1,9 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import {
+  listLocalSegmentsForLecture,
+  type LocalSegment,
+} from "@/lib/recording/db";
+import { formatBytes } from "@/lib/recording/mime";
+import {
+  AUDIO_BUCKET,
+  syncLectureDuration,
+  uploadLocalSegment,
+} from "@/lib/recording/uploader";
 import {
   formatDate,
   formatDuration,
@@ -29,13 +39,21 @@ type LectureViewProps = {
 export function LectureView({
   lecture: initialLecture,
   courses,
-  segments,
+  segments: initialSegments,
   transcripts,
   notes,
 }: LectureViewProps) {
   const router = useRouter();
   const [lecture, setLecture] = useState(initialLecture);
-  const [tab, setTab] = useState<Tab>("notes");
+  const [segments, setSegments] = useState(initialSegments);
+  const [localSegments, setLocalSegments] = useState<LocalSegment[]>([]);
+  const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
+  const [loadingAudioId, setLoadingAudioId] = useState<string | null>(null);
+  const [retryingUploads, setRetryingUploads] = useState(false);
+
+  const [tab, setTab] = useState<Tab>(
+    notes.length === 0 && initialSegments.length > 0 ? "segments" : "notes",
+  );
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(initialLecture.title);
   const [courseId, setCourseId] = useState(initialLecture.course_id ?? "");
@@ -44,6 +62,99 @@ export function LectureView({
   const [error, setError] = useState<string | null>(null);
 
   const activeCourse = courses.find((c) => c.id === lecture.course_id) ?? null;
+
+  const refreshLocal = useCallback(async () => {
+    try {
+      const items = await listLocalSegmentsForLecture(lecture.id);
+      setLocalSegments(items);
+    } catch {
+      // Ignore if IndexedDB is unavailable
+    }
+  }, [lecture.id]);
+
+  useEffect(() => {
+    void refreshLocal();
+  }, [refreshLocal]);
+
+  async function handlePlaySegment(seg: Segment) {
+    if (signedUrls[seg.id]) return;
+    setLoadingAudioId(seg.id);
+    setError(null);
+
+    try {
+      const supabase = createClient();
+      const { data, error: signError } = await supabase.storage
+        .from(AUDIO_BUCKET)
+        .createSignedUrl(seg.storage_path, 3600);
+
+      if (signError || !data?.signedUrl) {
+        setError(signError?.message ?? "Could not load audio URL.");
+        return;
+      }
+
+      setSignedUrls((prev) => ({ ...prev, [seg.id]: data.signedUrl }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load audio.");
+    } finally {
+      setLoadingAudioId(null);
+    }
+  }
+
+  async function handleRetryLocal() {
+    if (retryingUploads || localSegments.length === 0) return;
+    setRetryingUploads(true);
+    setError(null);
+
+    try {
+      const supabase = createClient();
+      const uploaded: Segment[] = [];
+      let firstError: string | null = null;
+
+      for (const local of localSegments) {
+        const result = await uploadLocalSegment(supabase, local);
+        if (result.ok) {
+          uploaded.push(result.segment);
+        } else if (!firstError) {
+          firstError = result.error;
+        }
+      }
+
+      if (uploaded.length > 0) {
+        await syncLectureDuration(supabase, lecture.id);
+        setSegments((prev) => {
+          const map = new Map(prev.map((s) => [s.segment_index, s]));
+          for (const seg of uploaded) {
+            map.set(seg.segment_index, seg);
+          }
+          return Array.from(map.values()).sort(
+            (a, b) => a.segment_index - b.segment_index,
+          );
+        });
+      }
+
+      const remaining = await listLocalSegmentsForLecture(lecture.id).catch(
+        () => [],
+      );
+      setLocalSegments(remaining);
+
+      if (remaining.length === 0 && lecture.status === "uploading") {
+        const { data } = await supabase
+          .from("lectures")
+          .update({ status: "draft" })
+          .eq("id", lecture.id)
+          .select("*")
+          .single();
+        if (data) setLecture(data as Lecture);
+      }
+
+      if (firstError) {
+        setError(`Could not finish upload: ${firstError}`);
+      }
+      router.refresh();
+    } finally {
+      setRetryingUploads(false);
+    }
+  }
 
   async function handleSave(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -89,6 +200,12 @@ export function LectureView({
 
     try {
       const supabase = createClient();
+      if (segments.length > 0) {
+        await supabase.storage
+          .from(AUDIO_BUCKET)
+          .remove(segments.map((s) => s.storage_path));
+      }
+
       const { error: deleteError } = await supabase
         .from("lectures")
         .delete()
@@ -107,6 +224,8 @@ export function LectureView({
       setDeleting(false);
     }
   }
+
+  const audioCount = segments.length + localSegments.length;
 
   return (
     <div className="space-y-6">
@@ -244,7 +363,7 @@ export function LectureView({
           [
             { id: "notes", label: `Notes (${notes.length})` },
             { id: "transcript", label: `Transcript (${transcripts.length})` },
-            { id: "segments", label: `Audio (${segments.length})` },
+            { id: "segments", label: `Audio (${audioCount})` },
           ] as const
         ).map((item) => {
           const active = tab === item.id;
@@ -317,34 +436,80 @@ export function LectureView({
         )}
 
         {tab === "segments" && (
-          <>
-            {segments.length === 0 ? (
+          <div className="space-y-4">
+            {localSegments.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-[var(--accent-soft)] p-3.5">
+                <div>
+                  <p className="text-sm font-medium">
+                    {localSegments.length}{" "}
+                    {localSegments.length === 1 ? "segment" : "segments"} queued
+                    on this device
+                  </p>
+                  <p className="text-xs text-[var(--fg-muted)]">
+                    Saved safely in IndexedDB until upload succeeds.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={retryingUploads}
+                  onClick={handleRetryLocal}
+                  className="min-h-10 rounded-xl bg-[var(--accent)] px-3.5 text-sm font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                >
+                  {retryingUploads ? "Uploading..." : "Retry upload"}
+                </button>
+              </div>
+            )}
+
+            {segments.length === 0 && localSegments.length === 0 ? (
               <p className="py-6 text-center text-sm text-[var(--fg-muted)]">
                 No audio segments uploaded yet. Each 5-minute segment will be
                 stored privately in Supabase Storage.
               </p>
-            ) : (
+            ) : segments.length > 0 ? (
               <ul className="divide-y">
-                {segments.map((seg) => (
-                  <li
-                    key={seg.id}
-                    className="flex items-center justify-between gap-3 py-3 text-sm"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-medium">
-                        Segment {seg.segment_index + 1}
-                      </p>
-                      <p className="truncate text-xs text-[var(--fg-muted)]">
-                        {seg.mime_type} ·{" "}
-                        {formatDuration(Math.round(seg.duration_ms / 1000))} ·{" "}
-                        {seg.status}
-                      </p>
-                    </div>
-                  </li>
-                ))}
+                {segments.map((seg) => {
+                  const audioUrl = signedUrls[seg.id];
+                  const loading = loadingAudioId === seg.id;
+                  return (
+                    <li key={seg.id} className="space-y-2.5 py-3.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium">
+                            Segment {seg.segment_index + 1}
+                          </p>
+                          <p className="truncate text-xs text-[var(--fg-muted)]">
+                            {formatDuration(Math.round(seg.duration_ms / 1000))}{" "}
+                            · {formatBytes(seg.size_bytes)} · {seg.mime_type} ·{" "}
+                            {seg.status}
+                          </p>
+                        </div>
+
+                        {!audioUrl && (
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() => handlePlaySegment(seg)}
+                            className="min-h-10 shrink-0 rounded-xl border bg-[var(--bg)] px-3.5 text-sm font-medium transition-colors hover:bg-[var(--surface-subtle)] disabled:opacity-50"
+                          >
+                            {loading ? "Loading..." : "Play"}
+                          </button>
+                        )}
+                      </div>
+
+                      {audioUrl && (
+                        <audio
+                          controls
+                          preload="metadata"
+                          src={audioUrl}
+                          className="w-full"
+                        />
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
-            )}
-          </>
+            ) : null}
+          </div>
         )}
       </section>
     </div>
