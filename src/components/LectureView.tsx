@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
+  downloadLocalSegment,
   listLocalSegmentsForLecture,
   type LocalSegment,
 } from "@/lib/recording/db";
@@ -67,6 +68,8 @@ export function LectureView({
   const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
   const [loadingAudioId, setLoadingAudioId] = useState<string | null>(null);
   const [retryingUploads, setRetryingUploads] = useState(false);
+  const [checkingLocal, setCheckingLocal] = useState(false);
+  const [localCheckNotice, setLocalCheckNotice] = useState<string | null>(null);
   const [enqueueingTranscribe, setEnqueueingTranscribe] = useState(false);
   const [runningJob, setRunningJob] = useState(false);
   const [retryAtMs, setRetryAtMs] = useState<number | null>(null);
@@ -78,7 +81,8 @@ export function LectureView({
   const [tab, setTab] = useState<Tab>(
     notes.length === 0 && initialTranscripts.length > 0
       ? "transcript"
-      : notes.length === 0 && initialSegments.length > 0
+      : notes.length === 0 &&
+          (initialSegments.length > 0 || initialLecture.status === "recording")
         ? "segments"
         : "notes",
   );
@@ -91,14 +95,38 @@ export function LectureView({
 
   const activeCourse = courses.find((c) => c.id === lecture.course_id) ?? null;
 
-  const refreshLocal = useCallback(async () => {
-    try {
-      const items = await listLocalSegmentsForLecture(lecture.id);
-      setLocalSegments(items);
-    } catch {
-      // Ignore if IndexedDB is unavailable
-    }
-  }, [lecture.id]);
+  const refreshLocal = useCallback(
+    async (showNotice = false) => {
+      if (showNotice) {
+        setCheckingLocal(true);
+        setLocalCheckNotice(null);
+      }
+      try {
+        const items = await listLocalSegmentsForLecture(lecture.id);
+        setLocalSegments(items);
+        if (showNotice) {
+          setLocalCheckNotice(
+            items.length > 0
+              ? `Found ${items.length} saved ${items.length === 1 ? "segment" : "segments"} on this device.`
+              : "No saved audio found for this lecture in this browser's local storage.",
+          );
+        }
+      } catch (err) {
+        if (showNotice) {
+          setLocalCheckNotice(
+            err instanceof Error
+              ? `Could not check local storage: ${err.message}`
+              : "Could not check local storage.",
+          );
+        }
+      } finally {
+        if (showNotice) {
+          setCheckingLocal(false);
+        }
+      }
+    },
+    [lecture.id],
+  );
 
   useEffect(() => {
     void refreshLocal();
@@ -362,7 +390,7 @@ export function LectureView({
       );
       setLocalSegments(remaining);
 
-      if (remaining.length === 0 && lecture.status === "uploading") {
+      if (remaining.length === 0 && (lecture.status === "uploading" || lecture.status === "recording")) {
         const { data } = await supabase
           .from("lectures")
           .update({ status: "draft" })
@@ -822,33 +850,64 @@ export function LectureView({
         {tab === "segments" && (
           <div className="space-y-4">
             {localSegments.length > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-[var(--accent-soft)] p-3.5">
-                <div>
-                  <p className="text-sm font-medium">
-                    {localSegments.length}{" "}
-                    {localSegments.length === 1 ? "segment" : "segments"} queued
-                    on this device
-                  </p>
-                  <p className="text-xs text-[var(--fg-muted)]">
-                    Saved safely in IndexedDB until upload succeeds.
-                  </p>
+              <div className="space-y-3 rounded-xl border bg-[var(--accent-soft)] p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium">
+                      {localSegments.length}{" "}
+                      {localSegments.length === 1 ? "segment" : "segments"}{" "}
+                      saved on this device
+                    </p>
+                    <p className="text-xs text-[var(--fg-muted)]">
+                      Stored safely in IndexedDB until upload succeeds.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={retryingUploads}
+                      onClick={handleRetryLocal}
+                      className="min-h-10 rounded-xl bg-[var(--accent)] px-3.5 text-sm font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                    >
+                      {retryingUploads ? "Uploading..." : "Recover & upload"}
+                    </button>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  disabled={retryingUploads}
-                  onClick={handleRetryLocal}
-                  className="min-h-10 rounded-xl bg-[var(--accent)] px-3.5 text-sm font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
-                >
-                  {retryingUploads ? "Uploading..." : "Retry upload"}
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  {localSegments.map((seg) => (
+                    <button
+                      key={seg.id}
+                      type="button"
+                      onClick={() => downloadLocalSegment(seg)}
+                      className="min-h-9 rounded-lg border bg-[var(--surface)] px-3 text-xs font-medium hover:bg-[var(--surface-subtle)]"
+                    >
+                      Download segment {seg.segmentIndex + 1}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
             {segments.length === 0 && localSegments.length === 0 ? (
-              <p className="py-6 text-center text-sm text-[var(--fg-muted)]">
-                No audio segments uploaded yet. Each 5-minute segment will be
-                stored privately in Supabase Storage.
-              </p>
+              <div className="space-y-3 py-6 text-center">
+                <p className="text-sm text-[var(--fg-muted)]">
+                  No audio segments uploaded yet. Each 5-minute segment will be
+                  stored privately in Supabase Storage.
+                </p>
+                <button
+                  type="button"
+                  disabled={checkingLocal}
+                  onClick={() => void refreshLocal(true)}
+                  className="min-h-10 rounded-xl border bg-[var(--bg)] px-4 text-sm font-medium hover:bg-[var(--surface-subtle)] disabled:opacity-50"
+                >
+                  {checkingLocal ? "Checking..." : "Check device storage"}
+                </button>
+                {localCheckNotice && (
+                  <p className="text-xs text-[var(--fg-muted)]">
+                    {localCheckNotice}
+                  </p>
+                )}
+              </div>
             ) : segments.length > 0 ? (
               <ul className="divide-y">
                 {segments.map((seg) => {
