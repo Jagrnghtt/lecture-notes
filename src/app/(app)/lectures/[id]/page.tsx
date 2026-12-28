@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { LectureView } from "@/components/LectureView";
 import { createClient } from "@/lib/supabase/server";
-import type { Course, Lecture, Note, Segment, Transcript } from "@/lib/types";
+import type { Course, Job, Lecture, Note, Segment, Transcript } from "@/lib/types";
 
 export default async function LecturePage({
   params,
@@ -21,25 +21,36 @@ export default async function LecturePage({
     notFound();
   }
 
-  const [{ data: courses }, { data: segments }, { data: transcripts }, { data: notes }] =
-    await Promise.all([
-      supabase.from("courses").select("*").order("name", { ascending: true }),
-      supabase
-        .from("segments")
-        .select("*")
-        .eq("lecture_id", id)
-        .order("segment_index", { ascending: true }),
-      supabase
-        .from("transcripts")
-        .select("*")
-        .eq("lecture_id", id)
-        .order("created_at", { ascending: true }),
-      supabase
-        .from("notes")
-        .select("*")
-        .eq("lecture_id", id)
-        .order("created_at", { ascending: false }),
-    ]);
+  const [
+    { data: courses },
+    { data: segments },
+    { data: transcripts },
+    { data: notes },
+    { data: jobs },
+  ] = await Promise.all([
+    supabase.from("courses").select("*").order("name", { ascending: true }),
+    supabase
+      .from("segments")
+      .select("*")
+      .eq("lecture_id", id)
+      .order("segment_index", { ascending: true }),
+    supabase
+      .from("transcripts")
+      .select("*")
+      .eq("lecture_id", id)
+      .order("created_at", { ascending: true }),
+    supabase
+      .from("notes")
+      .select("*")
+      .eq("lecture_id", id)
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("jobs")
+      .select("*")
+      .eq("lecture_id", id)
+      .order("created_at", { ascending: false })
+      .limit(50),
+  ]);
 
   return (
     <LectureView
@@ -48,6 +59,7 @@ export default async function LecturePage({
       segments={(segments ?? []) as Segment[]}
       transcripts={(transcripts ?? []) as Transcript[]}
       notes={(notes ?? []) as Note[]}
+      jobs={(jobs ?? []) as Job[]}
     />
   );
 }

@@ -87,6 +87,26 @@ export type Note = {
   updated_at: string;
 };
 
+export type JobKind = "transcribe" | "notes";
+
+export type JobStatus = "queued" | "running" | "done" | "failed";
+
+export type Job = {
+  id: string;
+  user_id: string;
+  lecture_id: string;
+  segment_id: string | null;
+  kind: JobKind;
+  status: JobStatus;
+  run_after: string;
+  attempts: number;
+  max_attempts: number;
+  last_error: string | null;
+  payload: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+};
+
 export function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
   const hrs = Math.floor(seconds / 3600);
