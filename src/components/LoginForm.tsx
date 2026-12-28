@@ -119,17 +119,15 @@ export function LoginForm({ configured, initialError }: LoginFormProps) {
   }
 
   return (
-    <div className="safe-pt safe-pb flex min-h-dvh flex-col items-center justify-center px-5 py-12">
-      <div className="w-full max-w-sm">
-        <div className="mb-8 flex flex-col items-center text-center">
-          <BrandMark className="mb-4 h-12 w-12" />
-          <h1 className="text-2xl font-semibold tracking-tight">LectureNotes</h1>
-          <p className="mt-1.5 text-sm text-[var(--fg-muted)]">
-            Sign in with a magic link or 6-digit email code.
-          </p>
-        </div>
-
-        <div className="rounded-2xl border bg-[var(--surface)] p-6">
+    <main className="entry">
+      <section className="vista">
+        <div className="flex items-center gap-3 text-xl font-semibold tracking-tight"><BrandMark className="size-9"/>LectureNotes</div>
+        <h1>Stay present.<br/><em>Keep every word.</em></h1>
+      </section>
+      <div className="access">
+        <div className="w-full max-w-sm">
+          <h2 className="text-3xl font-semibold tracking-tight">{step === "email" ? "Welcome back" : "Check your inbox"}</h2>
+          <p className="mt-3 mb-8 text-[var(--fg-muted)]">{step === "email" ? "Sign in to your lecture library." : "Open your sign-in link or enter the code below."}</p>
           {!configured && (
             <div className="mb-4 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-xs leading-relaxed text-[var(--fg-muted)]">
               Supabase env vars aren&apos;t set yet. Copy{" "}
@@ -160,7 +158,7 @@ export function LoginForm({ configured, initialError }: LoginFormProps) {
                   placeholder="you@university.edu"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="min-h-12 w-full rounded-xl border bg-[var(--bg)] px-3.5 text-base outline-none transition-colors focus:border-[var(--accent)]"
+                  className="min-h-12 w-full rounded-xl border bg-[var(--surface)] px-3.5 text-base outline-none transition-colors focus:border-[var(--accent)]"
                 />
               </div>
 
@@ -169,7 +167,7 @@ export function LoginForm({ configured, initialError }: LoginFormProps) {
                 disabled={loading || !configured}
                 className="min-h-12 w-full rounded-xl bg-[var(--accent)] px-4 text-base font-medium text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
               >
-                {loading ? "Sending..." : "Send sign-in link & code"}
+                {loading ? "Sending..." : "Continue with email  →"}
               </button>
             </form>
           ) : (
@@ -197,7 +195,7 @@ export function LoginForm({ configured, initialError }: LoginFormProps) {
                   onChange={(e) =>
                     setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
                   }
-                  className="min-h-12 w-full rounded-xl border bg-[var(--bg)] px-3.5 text-center font-mono text-xl tracking-[0.35em] outline-none transition-colors focus:border-[var(--accent)]"
+                  className="min-h-12 w-full rounded-xl border bg-[var(--surface)] px-3.5 text-center font-mono text-xl tracking-[0.35em] outline-none transition-colors focus:border-[var(--accent)]"
                 />
               </div>
 
@@ -252,8 +250,13 @@ export function LoginForm({ configured, initialError }: LoginFormProps) {
               {error}
             </p>
           )}
+          {step === "email" && <>
+            <p className="mt-4 text-sm text-center text-[var(--fg-muted)]">We’ll email you a sign-in link and a 6-digit code.</p>
+            <div className="my-8 flex items-center gap-4 text-xs text-[var(--fg-muted)]"><hr className="flex-1"/>or<hr className="flex-1"/></div>
+            <a href="/sample" className="secondary w-full"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6v14"/></svg>Explore a sample lecture</a>
+          </>}
         </div>
       </div>
-    </div>
+    </main>
   );
 }

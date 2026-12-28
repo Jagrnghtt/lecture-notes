@@ -22,12 +22,14 @@ export default async function LecturePage({
   }
 
   const [
+    { data: templates },
     { data: courses },
     { data: segments },
     { data: transcripts },
     { data: notes },
     { data: jobs },
   ] = await Promise.all([
+    supabase.from("templates").select("*").order("name"),
     supabase.from("courses").select("*").order("name", { ascending: true }),
     supabase
       .from("segments")
@@ -54,6 +56,7 @@ export default async function LecturePage({
 
   return (
     <LectureView
+      templates={templates ?? []}
       lecture={lecture as Lecture}
       courses={(courses ?? []) as Course[]}
       segments={(segments ?? []) as Segment[]}

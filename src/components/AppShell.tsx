@@ -23,7 +23,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-dvh bg-[var(--bg)] text-[var(--fg)] md:flex">
       {/* Desktop side rail */}
-      <aside className="hidden md:flex md:w-60 md:shrink-0 md:flex-col md:border-r md:bg-[var(--surface)] md:px-4 md:py-6">
+      <aside className="hidden md:sticky md:top-0 md:h-dvh md:flex md:w-60 md:shrink-0 md:flex-col md:border-r md:bg-[var(--surface)] md:px-4 md:py-6">
         <Link
           href="/"
           className="mb-8 flex items-center gap-3 px-2 text-base font-semibold tracking-tight"
@@ -40,7 +40,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 key={href}
                 href={href}
                 aria-current={active ? "page" : undefined}
-                className={`flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors ${
+                className={`${href==="/settings"?"mt-auto":""} flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors ${
                   active
                     ? "bg-[var(--accent-soft)] text-[var(--accent)]"
                     : "text-[var(--fg-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)]"
@@ -55,8 +55,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main content */}
-      <main className="safe-pt flex-1 pb-24 md:pb-12">
-        <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6 md:py-10">
+      <main className="safe-pt min-w-0 flex-1 pb-24 md:pb-12">
+        <div className="mx-auto w-full max-w-4xl px-4 py-6 sm:px-6 md:py-10">
           {children}
         </div>
       </main>

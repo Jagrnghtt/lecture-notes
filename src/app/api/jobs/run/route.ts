@@ -1,3 +1,4 @@
+import {writeNotes} from "@/lib/gemini/study";
 import { NextResponse } from "next/server";
 import { GeminiApiError, transcribeAudioSegment } from "@/lib/gemini/transcribe";
 import { AUDIO_BUCKET } from "@/lib/recording/uploader";
@@ -17,15 +18,13 @@ async function syncLectureStatus(
     await Promise.all([
       supabase
         .from("jobs")
-        .select("id")
+        .select("id,kind")
         .eq("lecture_id", lectureId)
-        .eq("kind", "transcribe")
         .in("status", ["queued", "running"]),
       supabase
-        .from("jobs")
+        .from("segments")
         .select("id")
         .eq("lecture_id", lectureId)
-        .eq("kind", "transcribe")
         .eq("status", "failed"),
       supabase
         .from("notes")
@@ -38,7 +37,7 @@ async function syncLectureStatus(
 
   let nextStatus: LectureStatus;
   if (hasActive) {
-    nextStatus = "transcribing";
+    nextStatus = activeJobs?.some(j=>j.kind==="notes") ? "generating" : "transcribing";
   } else if (hasFailed) {
     nextStatus = "failed";
   } else if ((noteCount ?? 0) > 0) {
@@ -125,11 +124,11 @@ export async function POST(request: Request) {
   }
   await recoverQuery;
 
-  // Pick one due queued transcription job.
+  // Pick one due queued job.
   let dueQuery = supabase
     .from("jobs")
     .select("*")
-    .eq("kind", "transcribe")
+
     .eq("status", "queued")
     .lte("run_after", nowIso)
     .order("run_after", { ascending: true })
@@ -151,7 +150,7 @@ export async function POST(request: Request) {
     let nextQuery = supabase
       .from("jobs")
       .select("id, run_after, lecture_id")
-      .eq("kind", "transcribe")
+
       .eq("status", "queued")
       .order("run_after", { ascending: true })
       .limit(1);
@@ -207,53 +206,16 @@ export async function POST(request: Request) {
   const job = claimed as Job;
   const nextAttempt = job.attempts + 1;
 
-  if (!job.segment_id) {
-    await supabase
-      .from("jobs")
-      .update({
-        status: "failed",
-        attempts: nextAttempt,
-        last_error: "Missing segment reference.",
-      })
-      .eq("id", job.id);
-    const lectureStatus = await syncLectureStatus(supabase, job.lecture_id);
-    const snapshot = await getQueueSnapshot(supabase, job.lecture_id);
-    return NextResponse.json({
-      status: "error",
-      error: "Missing segment reference.",
-      lectureStatus,
-      ...snapshot,
-    });
-  }
-
-  const { data: segmentData } = await supabase
-    .from("segments")
-    .select("*")
-    .eq("id", job.segment_id)
-    .maybeSingle();
-
-  if (!segmentData) {
-    await supabase
-      .from("jobs")
-      .update({
-        status: "failed",
-        attempts: nextAttempt,
-        last_error: "Audio segment no longer exists.",
-      })
-      .eq("id", job.id);
-    const lectureStatus = await syncLectureStatus(supabase, job.lecture_id);
-    const snapshot = await getQueueSnapshot(supabase, job.lecture_id);
-    return NextResponse.json({
-      status: "error",
-      error: "Audio segment no longer exists.",
-      lectureStatus,
-      ...snapshot,
-    });
-  }
-
-  const segment = segmentData as Segment;
-
   try {
+    if(job.kind==="notes"){
+      await writeNotes(supabase,job);
+      const lectureStatus=await syncLectureStatus(supabase,job.lecture_id);
+      return NextResponse.json({status:"done",lectureStatus,...await getQueueSnapshot(supabase,job.lecture_id)});
+    }
+    if (!job.segment_id) throw new Error("Missing segment reference.");
+    const {data:segmentData}=await supabase.from("segments").select("*").eq("id",job.segment_id).eq("lecture_id",job.lecture_id).maybeSingle();
+    if(!segmentData) throw new Error("Audio segment no longer exists.");
+    const segment=segmentData as Segment;
     const { data: blob, error: downloadError } = await supabase.storage
       .from(AUDIO_BUCKET)
       .download(segment.storage_path);
@@ -391,10 +353,7 @@ export async function POST(request: Request) {
           last_error: message,
         })
         .eq("id", job.id),
-      supabase
-        .from("segments")
-        .update({ status: "failed" })
-        .eq("id", segment.id),
+      job.kind==="transcribe" && job.segment_id ? supabase.from("segments").update({status:"failed"}).eq("id",job.segment_id) : null,
     ]);
 
     const lectureStatus = await syncLectureStatus(supabase, job.lecture_id);

@@ -771,8 +771,18 @@ export function RecordView({
       e.preventDefault();
       e.returnValue = "";
     }
+    function guardLink(event: MouseEvent) {
+      if (event.target instanceof Element && event.target.closest("a[href]") && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault();
+        setError("Stop and save this recording before leaving.");
+      }
+    }
+    document.addEventListener("click",guardLink,true);
     window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      document.removeEventListener("click",guardLink,true);
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
   }, [state]);
 
   useEffect(() => {
@@ -955,118 +965,11 @@ export function RecordView({
   return (
     <div className="space-y-6">
       <header>
-        <h1 className="text-2xl font-semibold tracking-tight">Record</h1>
+        <h1 className="display mb-3" style={{fontSize:"2.5rem"}}>Record lecture</h1>
         <p className="mt-0.5 text-sm text-[var(--fg-muted)]">
-          Saves each 5-minute segment on this device until direct upload to
-          private storage succeeds.
+          Each five-minute segment stays on this device until it uploads.
         </p>
       </header>
-
-      {state === "idle" && (
-        <section className="space-y-3 rounded-2xl border bg-[var(--surface)] p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-sm font-semibold">
-                {recoverableCount > 0
-                  ? `${recoverableCount} ${recoverableCount === 1 ? "segment" : "segments"} saved on this device`
-                  : "Local recovery"}
-              </p>
-              <p className="mt-0.5 text-xs text-[var(--fg-muted)]">
-                {recoverableCount > 0
-                  ? `Ready to recover & upload (${formatBytes(
-                      pendingSegments.reduce((sum, s) => sum + s.sizeBytes, 0) +
-                        (unsavedSegment?.sizeBytes ?? 0),
-                    )}).`
-                  : otherAccountCount > 0
-                    ? `${otherAccountCount} segment(s) exist for another sign-in in this browser.`
-                    : "Checks IndexedDB without clearing or changing saved audio."}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {recoverableCount > 0 && (
-                <button
-                  type="button"
-                  disabled={uploadingPending}
-                  onClick={retryPendingUploads}
-                  className="min-h-10 shrink-0 rounded-xl bg-[var(--accent)] px-4 text-sm font-medium text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
-                >
-                  {uploadingPending ? "Uploading..." : "Recover & upload"}
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={checkingRecovery}
-                onClick={() => void refreshPending(true)}
-                className="min-h-10 shrink-0 rounded-xl border bg-[var(--bg)] px-3.5 text-sm font-medium transition-colors hover:bg-[var(--surface-subtle)] disabled:opacity-50"
-              >
-                {checkingRecovery ? "Checking..." : "Check device storage"}
-              </button>
-            </div>
-          </div>
-
-          {recoveryNotice && (
-            <p className="text-xs text-[var(--fg-muted)]">{recoveryNotice}</p>
-          )}
-
-          {unsavedSegment && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-[var(--accent-soft)] px-3 py-2.5 text-xs">
-              <span className="font-medium">
-                Segment {unsavedSegment.segmentIndex + 1} (in memory ·{" "}
-                {formatBytes(unsavedSegment.sizeBytes)})
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => downloadLocalSegment(unsavedSegment)}
-                  className="min-h-9 rounded-lg border bg-[var(--surface)] px-3 font-medium hover:bg-[var(--surface-subtle)]"
-                >
-                  Download
-                </button>
-              </div>
-            </div>
-          )}
-
-          {pendingSegments.length > 0 && (
-            <ul className="divide-y rounded-xl border bg-[var(--bg)]">
-              {pendingSegments.map((seg) => (
-                <li
-                  key={seg.id}
-                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
-                >
-                  <div className="min-w-0">
-                    <p className="font-medium">
-                      Segment {seg.segmentIndex + 1} ·{" "}
-                      {formatDuration(Math.round(seg.durationMs / 1000))} ·{" "}
-                      {formatBytes(seg.sizeBytes)}
-                    </p>
-                    <p className="truncate text-[var(--fg-muted)]">
-                      Lecture {seg.lectureId.slice(0, 8)}
-                      {seg.lastError ? ` · ${seg.lastError}` : ""}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={uploadingPending}
-                      onClick={() => void retrySegmentList([seg])}
-                      className="min-h-9 rounded-lg bg-[var(--accent)] px-3 font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
-                    >
-                      Upload
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => downloadLocalSegment(seg)}
-                      className="min-h-9 rounded-lg border bg-[var(--surface)] px-3 font-medium hover:bg-[var(--surface-subtle)]"
-                    >
-                      Download
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
 
       {finished && state === "idle" && (
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-[var(--surface)] p-4">
@@ -1153,7 +1056,7 @@ export function RecordView({
           </div>
         </div>
 
-        <div className="flex flex-col items-center gap-5 rounded-2xl bg-[var(--surface-subtle)] px-4 py-8 text-center">
+        <div className="studio flex flex-col items-center gap-5 rounded-2xl bg-[var(--surface-subtle)] px-4 py-8 text-center">
           {state === "recording" || state === "stopping" ? (
             <>
               <div className="space-y-1">
@@ -1246,6 +1149,112 @@ export function RecordView({
           </div>
         )}
       </div>
+      {state === "idle" && (
+        <section className="space-y-3 rounded-2xl border bg-[var(--surface)] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold">
+                {recoverableCount > 0
+                  ? `${recoverableCount} ${recoverableCount === 1 ? "segment" : "segments"} saved on this device`
+                  : "Local recovery"}
+              </p>
+              <p className="mt-0.5 text-xs text-[var(--fg-muted)]">
+                {recoverableCount > 0
+                  ? `Ready to recover & upload (${formatBytes(
+                      pendingSegments.reduce((sum, s) => sum + s.sizeBytes, 0) +
+                        (unsavedSegment?.sizeBytes ?? 0),
+                    )}).`
+                  : otherAccountCount > 0
+                    ? `${otherAccountCount} segment(s) exist for another sign-in in this browser.`
+                    : "Check for audio saved in this browser."}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {recoverableCount > 0 && (
+                <button
+                  type="button"
+                  disabled={uploadingPending}
+                  onClick={retryPendingUploads}
+                  className="min-h-10 shrink-0 rounded-xl bg-[var(--accent)] px-4 text-sm font-medium text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                >
+                  {uploadingPending ? "Uploading..." : "Recover & upload"}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={checkingRecovery}
+                onClick={() => void refreshPending(true)}
+                className="min-h-10 shrink-0 rounded-xl border bg-[var(--bg)] px-3.5 text-sm font-medium transition-colors hover:bg-[var(--surface-subtle)] disabled:opacity-50"
+              >
+                {checkingRecovery ? "Checking..." : "Check device storage"}
+              </button>
+            </div>
+          </div>
+
+          {recoveryNotice && (
+            <p className="text-xs text-[var(--fg-muted)]">{recoveryNotice}</p>
+          )}
+
+          {unsavedSegment && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-[var(--accent-soft)] px-3 py-2.5 text-xs">
+              <span className="font-medium">
+                Segment {unsavedSegment.segmentIndex + 1} (in memory ·{" "}
+                {formatBytes(unsavedSegment.sizeBytes)})
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => downloadLocalSegment(unsavedSegment)}
+                  className="min-h-9 rounded-lg border bg-[var(--surface)] px-3 font-medium hover:bg-[var(--surface-subtle)]"
+                >
+                  Download
+                </button>
+              </div>
+            </div>
+          )}
+
+          {pendingSegments.length > 0 && (
+            <ul className="divide-y rounded-xl border bg-[var(--bg)]">
+              {pendingSegments.map((seg) => (
+                <li
+                  key={seg.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-medium">
+                      Segment {seg.segmentIndex + 1} ·{" "}
+                      {formatDuration(Math.round(seg.durationMs / 1000))} ·{" "}
+                      {formatBytes(seg.sizeBytes)}
+                    </p>
+                    <p className="truncate text-[var(--fg-muted)]">
+                      Lecture {seg.lectureId.slice(0, 8)}
+                      {seg.lastError ? ` · ${seg.lastError}` : ""}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={uploadingPending}
+                      onClick={() => void retrySegmentList([seg])}
+                      className="min-h-9 rounded-lg bg-[var(--accent)] px-3 font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                    >
+                      Upload
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => downloadLocalSegment(seg)}
+                      className="min-h-9 rounded-lg border bg-[var(--surface)] px-3 font-medium hover:bg-[var(--surface-subtle)]"
+                    >
+                      Download
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
     </div>
   );
 }

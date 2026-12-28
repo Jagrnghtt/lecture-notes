@@ -1,5 +1,6 @@
 "use client";
 
+import {Chat,Notebook,TimedTranscript} from "./Study";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -29,9 +30,10 @@ import {
 } from "@/lib/types";
 import { ChevronLeftIcon, TrashIcon } from "./Icons";
 
-type Tab = "notes" | "transcript" | "segments";
+type Tab = "chat" | "notes" | "transcript" | "segments";
 
 type LectureViewProps = {
+  templates: import("@/lib/types").Template[];
   lecture: Lecture;
   courses: Course[];
   segments: Segment[];
@@ -56,7 +58,7 @@ export function LectureView({
   courses,
   segments: initialSegments,
   transcripts: initialTranscripts,
-  notes,
+  notes, templates,
   jobs: initialJobs,
 }: LectureViewProps) {
   const router = useRouter();
@@ -78,8 +80,10 @@ export function LectureView({
   const runningJobRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const [templateId,setTemplateId]=useState(templates.find(t=>t.is_default)?.id??"");
+  const [starting,setStarting]=useState(false);
   const [tab, setTab] = useState<Tab>(
-    notes.length === 0 && initialTranscripts.length > 0
+    initialJobs.some(j=>j.kind==="notes" && ["running","queued"].includes(j.status)) ? "notes" : notes.length === 0 && initialTranscripts.length > 0
       ? "transcript"
       : notes.length === 0 &&
           (initialSegments.length > 0 || initialLecture.status === "recording")
@@ -172,7 +176,7 @@ export function LectureView({
       if (!mountedRef.current) return;
 
       if (!response.ok) {
-        setError(data.error ?? "Could not process transcription job.");
+        setError(data.error ?? "Could not process job.");
         setRetryAtMs(null);
         return;
       }
@@ -186,7 +190,6 @@ export function LectureView({
 
       const activeRemaining = (data.jobs ?? []).filter(
         (j) =>
-          j.kind === "transcribe" &&
           (j.status === "queued" || j.status === "running"),
       );
 
@@ -216,8 +219,8 @@ export function LectureView({
         scheduleNextJob(Math.max(1000, safeTarget - Date.now()), () => {
           void runNextJob();
         });
-      } else if (data.status === "busy") {
-        scheduleNextJob(2000, () => {
+      } else if (data.status === "busy" || (data.status==="idle" && activeRemaining.length>0)) {
+        scheduleNextJob(5000, () => {
           void runNextJob();
         });
       } else if (data.status === "error") {
@@ -238,7 +241,7 @@ export function LectureView({
         setError(
           err instanceof Error
             ? err.message
-            : "Network error while transcribing.",
+            : "Network error. Please retry.",
         );
       }
     } finally {
@@ -253,7 +256,6 @@ export function LectureView({
   useEffect(() => {
     const active = jobs.filter(
       (j) =>
-        j.kind === "transcribe" &&
         (j.status === "queued" || j.status === "running"),
     );
     if (active.length === 0 || runningJobRef.current) return;
@@ -478,7 +480,17 @@ export function LectureView({
     }
   }
 
-  const audioCount = segments.length + localSegments.length;
+  const generating=starting || jobs.some(j=>j.kind==="notes" && ["queued","running"].includes(j.status));
+  const complete=transcripts.length>0 && segments.every(s=>transcripts.some(t=>t.segment_id===s.id)) && !localSegments.length;
+  async function generate(){
+    setStarting(true);setError(null);
+    try{
+      const res=await fetch("/api/lectures/"+lecture.id+"/notes",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({templateId:templateId||null})});
+      if(!res.ok)throw Error((await res.json()).error);
+      await runNextJob();
+    }catch(e){setError(e instanceof Error?e.message:"Could not generate notes.")}
+    finally{setStarting(false)}
+  }
 
   const activeTranscribeJobs = useMemo(
     () =>
@@ -652,7 +664,7 @@ export function LectureView({
           </div>
         )}
 
-        {!editing && (canTranscribe || activeTranscribeJobs.length > 0 || runningJob) && (
+        {!editing && !generating && (canTranscribe || activeTranscribeJobs.length > 0 || runningJob) && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-[var(--accent-soft)] p-3.5">
             <div className="min-w-0">
               {retrySecondsLeft > 0 ? (
@@ -665,7 +677,7 @@ export function LectureView({
                   <p className="text-xs text-[var(--fg-muted)]">
                     {activeTranscribeJobs.length}{" "}
                     {activeTranscribeJobs.length === 1 ? "segment" : "segments"}{" "}
-                    queued with gemini-transcribe-1.
+                    queued.
                   </p>
                 </>
               ) : activeTranscribeJobs.length > 0 || runningJob ? (
@@ -689,7 +701,7 @@ export function LectureView({
                     ready to transcribe
                   </p>
                   <p className="text-xs text-[var(--fg-muted)]">
-                    Uses gemini-transcribe-1 with word-level timestamps.
+                    Tap timestamps in the transcript to replay audio.
                   </p>
                 </>
               )}
@@ -734,13 +746,14 @@ export function LectureView({
       <div
         role="tablist"
         aria-label="Lecture content"
-        className="grid grid-cols-3 rounded-xl border bg-[var(--surface-subtle)] p-1"
+        className="grid grid-cols-4 rounded-xl border bg-[var(--surface-subtle)] p-1"
       >
         {(
           [
-            { id: "notes", label: `Notes (${notes.length})` },
-            { id: "transcript", label: `Transcript (${transcripts.length})` },
-            { id: "segments", label: `Audio (${audioCount})` },
+            { id: "notes", label:"Notes" },
+            { id: "transcript", label:"Transcript" },
+            { id: "segments", label:"Audio" },
+            { id: "chat", label:"Chat" },
           ] as const
         ).map((item) => {
           const active = tab === item.id;
@@ -751,7 +764,7 @@ export function LectureView({
               role="tab"
               aria-selected={active}
               onClick={() => setTab(item.id)}
-              className={`min-h-10 rounded-lg px-2 text-sm font-medium transition-colors ${
+              className={`min-h-11 rounded-lg text-xs sm:text-sm font-medium transition-colors ${
                 active
                   ? "bg-[var(--surface)] text-[var(--fg)] shadow-sm"
                   : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
@@ -765,87 +778,20 @@ export function LectureView({
 
       {/* Tab content */}
       <section className="rounded-2xl border bg-[var(--surface)] p-5">
-        {tab === "notes" && (
-          <>
-            {notes.length === 0 ? (
-              <p className="py-6 text-center text-sm text-[var(--fg-muted)]">
-                No notes generated yet. Once recorded and transcribed, notes
-                generated with your course glossary will appear here.
-              </p>
-            ) : (
-              <div className="space-y-6">
-                {notes.map((note) => (
-                  <article key={note.id} className="space-y-2">
-                    <h2 className="text-base font-semibold">{note.title}</h2>
-                    <div className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--fg)]">
-                      {note.content_md}
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-          </>
-        )}
-
-        {tab === "transcript" && (
-          <>
-            {orderedTranscripts.length === 0 ? (
-              <div className="space-y-3 py-6 text-center">
-                <p className="text-sm text-[var(--fg-muted)]">
-                  No transcript yet. Transcriptions use{" "}
-                  <code className="font-mono text-[var(--fg)]">
-                    gemini-transcribe-1
-                  </code>{" "}
-                  with word-level timestamps.
-                </p>
-                {canTranscribe && (
-                  <button
-                    type="button"
-                    disabled={enqueueingTranscribe}
-                    onClick={handleTranscribe}
-                    className="min-h-10 rounded-xl bg-[var(--accent)] px-4 text-sm font-medium text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
-                  >
-                    {enqueueingTranscribe
-                      ? "Starting..."
-                      : failedSegmentIds.size > 0
-                        ? "Retry transcription"
-                        : "Transcribe now"}
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="divide-y">
-                {orderedTranscripts.map((item) => {
-                  const seg = item.segment_id
-                    ? segmentById.get(item.segment_id)
-                    : undefined;
-                  const wordCount = item.words?.length ?? 0;
-                  return (
-                    <article key={item.id} className="space-y-2 py-4 first:pt-0 last:pb-0">
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <h2 className="text-xs font-medium uppercase tracking-wide text-[var(--fg-muted)]">
-                          {seg
-                            ? `Segment ${seg.segment_index + 1}`
-                            : "Transcript"}
-                          {seg && seg.duration_ms > 0
-                            ? ` · ${formatDuration(Math.round(seg.duration_ms / 1000))}`
-                            : ""}
-                        </h2>
-                        <span className="text-xs text-[var(--fg-muted)]">
-                          {wordCount > 0 ? `${wordCount} timed words · ` : ""}
-                          {item.model}
-                        </span>
-                      </div>
-                      <p className="whitespace-pre-wrap text-sm leading-relaxed">
-                        {item.text || "(No speech detected in this segment.)"}
-                      </p>
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-          </>
-        )}
+        {tab==="notes" && <>
+          {complete ? <div className="flex flex-wrap gap-3 mb-5">
+            <select className="secondary min-w-0 flex-1" aria-label="Note template" value={templateId} onChange={e=>setTemplateId(e.target.value)}>
+              <option value="">Study guide</option>
+              {templates.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+            <button className="primary" disabled={generating||runningJob} onClick={generate}>{generating?(retrySecondsLeft?"Retry in "+retrySecondsLeft+"s":"Writing notes…"):notes.length?"Generate new version":"Generate notes"}</button>
+          </div>:<p className="mb-4">Upload and transcribe all audio to generate notes.</p>}
+          {complete && !notes.length && !generating && <p className="text-sm text-[var(--fg-muted)]">Use the study guide for key concepts and review questions, or <Link className="underline" href="/templates">create your own template</Link>.</p>}
+          <Notebook notes={notes} key={notes[0]?.id}/>
+        </>}
+        {error && !runningJob && jobs.some(j=>["running","queued"].includes(j.status)) && <button className="secondary" onClick={()=>void runNextJob()}>Resume processing</button>}
+        <div hidden={tab!=="chat"}>{complete?<Chat id={lecture.id}/>:<p>Finish uploading and transcribing this lecture to start a chat.</p>}</div>
+        {tab==="transcript" && (orderedTranscripts.length?<TimedTranscript items={orderedTranscripts} segments={segments}/>:<p>Your transcript will appear here after processing.</p>)}
 
         {tab === "segments" && (
           <div className="space-y-4">
