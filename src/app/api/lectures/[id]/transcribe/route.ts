@@ -29,22 +29,20 @@ export async function POST(
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const { data: lecture } = await supabase
-    .from("lectures")
-    .select("id, status")
-    .eq("id", lectureId)
-    .maybeSingle();
-
-  if (!lecture) {
+  const [lectureResult, segmentResult, existingJobs] = await Promise.all([
+    supabase.from("lectures").select("id").eq("id", lectureId).maybeSingle(),
+    supabase.from("segments").select("id, status, segment_index")
+      .eq("lecture_id", lectureId).order("segment_index"),
+    supabase.from("jobs").select("segment_id").eq("lecture_id", lectureId)
+      .eq("kind", "transcribe").in("status", ["queued", "running"]),
+  ]);
+  if (!lectureResult.data) {
     return NextResponse.json({ error: "Lecture not found." }, { status: 404 });
   }
-
-  const { data: segmentsData, error: segError } = await supabase
-    .from("segments")
-    .select("*")
-    .eq("lecture_id", lectureId)
-    .order("segment_index", { ascending: true });
-
+  const { data: segmentsData, error: segError } = segmentResult;
+  if (existingJobs.error) {
+    return NextResponse.json({ error: existingJobs.error.message }, { status: 500 });
+  }
   if (segError) {
     return NextResponse.json({ error: segError.message }, { status: 500 });
   }
@@ -66,18 +64,7 @@ export async function POST(
     );
   }
 
-  const { data: existingJobsData } = await supabase
-    .from("jobs")
-    .select("*")
-    .eq("lecture_id", lectureId)
-    .eq("kind", "transcribe")
-    .in("status", ["queued", "running"]);
-
-  const existingBySegment = new Set(
-    ((existingJobsData ?? []) as Job[])
-      .map((j) => j.segment_id)
-      .filter((sid): sid is string => Boolean(sid)),
-  );
+  const existingBySegment = new Set((existingJobs.data ?? []).map(j => j.segment_id));
 
   const toInsert = eligible
     .filter((seg) => !existingBySegment.has(seg.id))

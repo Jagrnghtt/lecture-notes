@@ -1,12 +1,8 @@
 import { SignOutButton } from "@/components/SignOutButton";
-import { createClient } from "@/lib/supabase/server";
+import { currentUser } from "@/lib/supabase/server";
 
 export default async function SettingsPage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
+  const user = await currentUser();
   return (
     <div className="space-y-6">
       <header>

@@ -1,5 +1,5 @@
 "use client";
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useMemo,useRef,useState} from "react";
 import type {Note,Transcript,Segment} from "@/lib/types";
 import {formatDuration} from "@/lib/types";
 import {createClient} from "@/lib/supabase/client";
@@ -99,7 +99,7 @@ export function TimedTranscript({items,segments}:{items:Transcript[],segments:Se
       await el.play().catch(()=>{if(count===request.current)setNotice("Press play to listen.")});
     }catch{setNotice("Could not load audio. Tap a timestamp to retry.")}
   }
-  const rows=items.flatMap(t=>{
+  const passages=useMemo(()=>items.flatMap(t=>{
     const seg=segments.find(s=>s.id===t.segment_id);
     const offset=segments.filter(s=>s.segment_index<(seg?.segment_index??0)).reduce((sum,s)=>sum+s.duration_ms/1000,0);
     const chunks:{at:number,text:string}[]=[];
@@ -116,7 +116,9 @@ export function TimedTranscript({items,segments}:{items:Transcript[],segments:Se
     if(!chunks.length)chunks.push({at:0,text:""});
     chunks.at(-1)!.text+=t.text.slice(pos)||(!t.text?"(No speech detected.)":"");
     return chunks.map(c=>({...c,seg,offset}));
-  }).filter(c=>c.text.toLowerCase().includes(search.toLowerCase().trim()));
+  }),[items,segments]);
+  const query=search.toLowerCase().trim();
+  const rows=query?passages.filter(c=>c.text.toLowerCase().includes(query)):passages;
   return <>
     <div className="sticky top-0 py-3 bg-[var(--surface)] space-y-2">
       <input type="search" className="rounded-xl border min-h-11 w-full px-3" aria-label="Search transcript" value={search} placeholder="Search transcript" onChange={e=>setSearch(e.target.value)}/>

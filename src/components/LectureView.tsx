@@ -1,7 +1,7 @@
 "use client";
 
 import {Chat,Notebook,TimedTranscript} from "./Study";
-import Link from "next/link";
+import Link from "./AppLink";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -33,7 +33,7 @@ import { ChevronLeftIcon, TrashIcon } from "./Icons";
 type Tab = "chat" | "notes" | "transcript" | "segments";
 
 type LectureViewProps = {
-  templates: import("@/lib/types").Template[];
+  templates: Pick<import("@/lib/types").Template, "id" | "name" | "is_default">[];
   lecture: Lecture;
   courses: Course[];
   segments: Segment[];
@@ -50,7 +50,8 @@ type JobRunResponse = {
   lectureStatus?: LectureStatus;
   jobs?: Job[];
   segments?: Segment[];
-  transcripts?: Transcript[];
+  transcripts?: Transcript[] | null;
+  incremental?: boolean;
 };
 
 export function LectureView({
@@ -169,7 +170,7 @@ export function LectureView({
       const response = await fetch("/api/jobs/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lectureId: lecture.id }),
+        body: JSON.stringify({ lectureId: lecture.id, incremental: true }),
       });
 
       const data = (await response.json()) as JobRunResponse;
@@ -183,7 +184,15 @@ export function LectureView({
 
       if (data.jobs) setJobs(data.jobs);
       if (data.segments) setSegments(data.segments);
-      if (data.transcripts) setTranscripts(data.transcripts);
+      const incoming = data.transcripts;
+      if (incoming) {
+        setTranscripts(previous => {
+          if (!data.incremental) return incoming;
+          const byId = new Map(previous.map(t => [t.id, t]));
+          for (const t of incoming) byId.set(t.id, t);
+          return Array.from(byId.values());
+        });
+      }
       if (data.lectureStatus) {
         setLecture((prev) => ({ ...prev, status: data.lectureStatus! }));
       }
@@ -196,7 +205,7 @@ export function LectureView({
       if (data.status === "done") {
         setRetryAtMs(null);
         setError(null);
-        router.refresh();
+        if (!activeRemaining.length) router.refresh();
         if (activeRemaining.length > 0) {
           scheduleNextJob(150, () => {
             void runNextJob();
@@ -226,7 +235,7 @@ export function LectureView({
       } else if (data.status === "error") {
         setRetryAtMs(null);
         setError(data.error ?? "Transcription failed.");
-        router.refresh();
+        if (!activeRemaining.length) router.refresh();
         if (activeRemaining.length > 0) {
           scheduleNextJob(300, () => {
             void runNextJob();

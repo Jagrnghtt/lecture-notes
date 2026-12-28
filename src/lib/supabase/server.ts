@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { cookies } from "next/headers";
 
@@ -32,3 +33,10 @@ export async function createClient() {
     },
   });
 }
+
+// Share one verified user lookup across the layout and page in this render only.
+export const currentUser = cache(async () => {
+  const client = await createClient();
+  const { data } = await client.auth.getUser();
+  return data.user;
+});

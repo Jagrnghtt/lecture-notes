@@ -11,17 +11,8 @@ export default async function LecturePage({
   const { id } = await params;
   const supabase = await createClient();
 
-  const { data: lecture } = await supabase
-    .from("lectures")
-    .select("*")
-    .eq("id", id)
-    .maybeSingle();
-
-  if (!lecture) {
-    notFound();
-  }
-
   const [
+    { data: lecture },
     { data: templates },
     { data: courses },
     { data: segments },
@@ -29,7 +20,8 @@ export default async function LecturePage({
     { data: notes },
     { data: jobs },
   ] = await Promise.all([
-    supabase.from("templates").select("*").order("name"),
+    supabase.from("lectures").select("*").eq("id", id).maybeSingle(),
+    supabase.from("templates").select("id, name, is_default").order("name"),
     supabase.from("courses").select("*").order("name", { ascending: true }),
     supabase
       .from("segments")
@@ -53,6 +45,8 @@ export default async function LecturePage({
       .order("created_at", { ascending: false })
       .limit(50),
   ]);
+
+  if (!lecture) notFound();
 
   return (
     <LectureView

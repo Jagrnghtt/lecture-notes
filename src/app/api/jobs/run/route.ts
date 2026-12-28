@@ -57,7 +57,10 @@ async function syncLectureStatus(
 async function getQueueSnapshot(
   supabase: Awaited<ReturnType<typeof createClient>>,
   lectureId: string,
+  changedSegment?: string,
 ) {
+  const transcriptQuery = supabase.from("transcripts").select("*").eq("lecture_id", lectureId);
+  if (changedSegment) transcriptQuery.eq("segment_id", changedSegment);
   const [{ data: jobs }, { data: segments }, { data: transcripts }] =
     await Promise.all([
       supabase
@@ -71,17 +74,14 @@ async function getQueueSnapshot(
         .select("*")
         .eq("lecture_id", lectureId)
         .order("segment_index", { ascending: true }),
-      supabase
-        .from("transcripts")
-        .select("*")
-        .eq("lecture_id", lectureId)
-        .order("created_at", { ascending: true }),
+      transcriptQuery.order("created_at", { ascending: true }),
     ]);
 
   return {
     jobs: (jobs ?? []) as Job[],
     segments: (segments ?? []) as Segment[],
-    transcripts: (transcripts ?? []) as Transcript[],
+    incremental: Boolean(changedSegment),
+    transcripts: transcripts as Transcript[] | null,
   };
 }
 
@@ -95,11 +95,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  let body: { lectureId?: string } = {};
+  let body: { lectureId?: string; incremental?: boolean } = {};
   try {
     const raw = await request.text();
     if (raw) {
-      body = JSON.parse(raw) as { lectureId?: string };
+      body = JSON.parse(raw) as { lectureId?: string; incremental?: boolean };
     }
   } catch {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
@@ -277,7 +277,11 @@ export async function POST(request: Request) {
     ]);
 
     const lectureStatus = await syncLectureStatus(supabase, job.lecture_id);
-    const snapshot = await getQueueSnapshot(supabase, job.lecture_id);
+    // Older phone clients expect a complete snapshot. Always reconcile at the end.
+    const snapshot = await getQueueSnapshot(
+      supabase, job.lecture_id,
+      body.incremental && lectureStatus === "transcribing" ? segment.id : undefined,
+    );
 
     return NextResponse.json({
       status: "done",

@@ -1,33 +1,24 @@
 import { redirect } from "next/navigation";
 import { RecordView } from "@/components/RecordView";
-import { createClient } from "@/lib/supabase/server";
-import type { Course } from "@/lib/types";
+import { createClient, currentUser } from "@/lib/supabase/server";
 
 export default async function RecordPage({
   searchParams,
 }: {
   searchParams: Promise<{ course?: string }>;
 }) {
-  const params = await searchParams;
   const supabase = await createClient();
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    redirect("/login");
-  }
-
-  const { data: courses } = await supabase
-    .from("courses")
-    .select("*")
-    .order("name", { ascending: true });
+  const [params, user, { data: courses }] = await Promise.all([
+    searchParams,
+    currentUser(),
+    supabase.from("courses").select("id, name, code").order("name"),
+  ]);
+  if (!user) redirect("/login");
 
   return (
     <RecordView
       userId={user.id}
-      courses={(courses ?? []) as Course[]}
+      courses={courses ?? []}
       defaultCourseId={params.course}
     />
   );

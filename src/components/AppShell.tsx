@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "./AppLink";
 import { usePathname } from "next/navigation";
 import {
   BrandMark,
@@ -39,6 +39,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 key={href}
                 href={href}
+                prefetch={href === "/" ? null : true}
                 aria-current={active ? "page" : undefined}
                 className={`${href==="/settings"?"mt-auto":""} flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors ${
                   active
@@ -73,6 +74,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <li key={href}>
                 <Link
                   href={href}
+                  prefetch={href === "/" ? null : true}
                   aria-current={active ? "page" : undefined}
                   className={`flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-medium transition-colors ${
                     active ? "text-[var(--accent)]" : "text-[var(--fg-muted)]"

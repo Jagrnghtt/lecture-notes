@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "./AppLink";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -129,7 +129,7 @@ export function LibraryView({
       <header className="shelf">
         <h1 className="display">Lecture library</h1>
         <p className="my-3 text-sm">{courses.length} {courses.length===1?"course":"courses"} · {lectures.length} {lectures.length===1?"lecture":"lectures"}</p>
-        <Link className="primary mt-2" href="/record"><MicIcon/>Record lecture</Link>
+        <Link className="primary mt-2" href="/record" prefetch={true}><MicIcon/>Record lecture</Link>
       </header>
       <div className="flex items-center gap-3">
         <label className="flex min-w-0 flex-1 items-center gap-2 bg-[var(--surface)] border px-3 rounded-xl text-[var(--fg-muted)]">

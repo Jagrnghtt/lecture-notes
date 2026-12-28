@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "./AppLink";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -36,7 +36,7 @@ type WakeLockSentinelLike = {
 
 type RecordViewProps = {
   userId: string;
-  courses: Course[];
+  courses: Pick<Course, "id" | "name" | "code">[];
   defaultCourseId?: string;
 };
 
@@ -66,6 +66,7 @@ export function RecordView({
   const [state, setState] = useState<
     "idle" | "starting" | "recording" | "stopping"
   >("idle");
+  const [progress, setProgress] = useState("");
   const [activeLectureId, setActiveLectureId] = useState<string | null>(null);
   const [segmentNumber, setSegmentNumber] = useState(0);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -102,6 +103,7 @@ export function RecordView({
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
   const uploadChainRef = useRef<Promise<void>>(Promise.resolve());
   const uploadedForSessionRef = useRef(0);
+  const uploadedMsRef = useRef(0);
 
   useEffect(() => {
     stateRef.current = state;
@@ -213,14 +215,22 @@ export function RecordView({
   }, []);
 
   const enqueueUpload = useCallback(
-    (local: LocalSegment) => {
+    (local: LocalSegment, final = false) => {
       const task = uploadChainRef.current.then(async () => {
         const supabase = createClient();
         const result = await uploadLocalSegment(supabase, local);
         if (result.ok) {
+          // A timed-out upload can finish after the next recording has begun.
+          if (lectureIdRef.current !== local.lectureId) {
+            await syncLectureDuration(supabase, local.lectureId);
+            await refreshPending();
+            return;
+          }
           uploadedForSessionRef.current += 1;
           setUploadedCount(uploadedForSessionRef.current);
-          await syncLectureDuration(supabase, local.lectureId);
+          uploadedMsRef.current += local.durationMs;
+          // The last upload writes duration together with status below.
+          if (!final) await syncLectureDuration(supabase, local.lectureId);
         } else {
           setError(
             `Segment ${local.segmentIndex + 1} saved on this device (${result.error}). Use Retry below.`,
@@ -343,6 +353,8 @@ export function RecordView({
     ) => {
       if (finalizedStopRef.current) return;
       finalizedStopRef.current = true;
+      const stoppedAt = Math.min(Date.now(), segmentStartedAtRef.current + durationMs);
+      const totalSeconds = Math.max(1, Math.round((stoppedAt - recordingStartedAtRef.current) / 1000));
       clearTimers();
       // Only stop tracks after onstop has fired (or after our safety timeout).
       stopStream();
@@ -370,7 +382,7 @@ export function RecordView({
 
         try {
           await saveLocalSegment(local);
-          await refreshPending();
+          setProgress("Saved on device · Uploading…");
         } catch (err) {
           localSaveError =
             err instanceof Error
@@ -380,7 +392,7 @@ export function RecordView({
         }
 
         if (!localSaveError) {
-          void enqueueUpload(local);
+          void enqueueUpload(local, true);
         }
       }
 
@@ -393,6 +405,7 @@ export function RecordView({
         );
       } catch {
         uploadTimedOut = true;
+        void uploadChainRef.current.then(() => syncLectureDuration(createClient(), lectureId));
       }
 
       const allPending = await listLocalSegments().catch(() => []);
@@ -402,10 +415,7 @@ export function RecordView({
       const pendingCount =
         pendingForLecture.length + (localSaveError && local ? 1 : 0);
 
-      const totalSeconds = Math.max(
-        1,
-        Math.round((Date.now() - recordingStartedAtRef.current) / 1000),
-      );
+      if (!localSaveError && !uploadTimedOut) setProgress("Finishing save…");
 
       try {
         const supabase = createClient();
@@ -415,6 +425,9 @@ export function RecordView({
               .from("lectures")
               .update({
                 status: pendingCount > 0 ? "uploading" : "draft",
+                ...(!uploadTimedOut && uploadedMsRef.current > 0
+                  ? { duration_seconds: Math.round(uploadedMsRef.current / 1000) }
+                  : {}),
               })
               .eq("id", lectureId),
           ),
@@ -659,6 +672,7 @@ export function RecordView({
         } else {
           setError("Microphone stream ended unexpectedly.");
           isStoppingRef.current = true;
+          setProgress("Saving final segment…");
           setState("stopping");
           void finishStop(
             lectureId,
@@ -813,6 +827,7 @@ export function RecordView({
       return;
     }
 
+    setProgress("Requesting microphone…");
     setState("starting");
     setError(null);
     setRecoveryNotice(null);
@@ -820,6 +835,7 @@ export function RecordView({
     setUnsavedSegment(null);
     setUploadedCount(0);
     uploadedForSessionRef.current = 0;
+    uploadedMsRef.current = 0;
     uploadChainRef.current = Promise.resolve();
     isStoppingRef.current = false;
     isRotatingRef.current = false;
@@ -839,6 +855,7 @@ export function RecordView({
       return;
     }
 
+    setProgress("Creating lecture…");
     const lectureTitle = title.trim() || defaultLectureTitle();
     let lectureId: string;
 
@@ -895,6 +912,8 @@ export function RecordView({
 
   function handleStop() {
     if (state !== "recording") return;
+    setError(null);
+    setProgress("Saving final segment…");
     isStoppingRef.current = true;
     finalizedStopRef.current = false;
     setState("stopping");
@@ -1063,7 +1082,7 @@ export function RecordView({
                 <div className="flex items-center justify-center gap-2 text-xs font-medium uppercase tracking-wider text-[var(--accent)]">
                   <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--accent)]" />
                   <span>
-                    {state === "stopping" ? "Saving final segment" : "Recording"}
+                    {state === "stopping" ? progress : "Recording"}
                   </span>
                 </div>
                 <p className="font-mono text-4xl font-semibold tabular-nums tracking-tight">
@@ -1088,7 +1107,7 @@ export function RecordView({
 
               <p className="text-xs text-[var(--fg-muted)]">
                 {state === "stopping"
-                  ? "Finishing and backing up audio (times out safely if stalled)..."
+                  ? "Keep this screen open until saving finishes."
                   : "Keep this screen open while recording."}
               </p>
             </>
@@ -1107,7 +1126,7 @@ export function RecordView({
               <div className="space-y-1">
                 <p className="text-sm font-medium">
                   {state === "starting"
-                    ? "Requesting microphone..."
+                    ? progress
                     : "Tap to start recording"}
                 </p>
                 <p className="text-xs text-[var(--fg-muted)]">
